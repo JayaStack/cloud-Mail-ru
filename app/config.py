@@ -22,6 +22,7 @@ class Settings:
     send_to_chat: bool = True
     max_file_size_mb: int = OFFICIAL_TELEGRAM_MAX_MB
     max_concurrent_downloads: int = 2
+    max_folder_files: int = 500
     download_dir: Path = Path("downloads")
     telegram_api_base_url: str | None = None
     download_timeout_seconds: int = 300
@@ -125,6 +126,9 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     max_concurrent_downloads = _parse_positive_int(
         "MAX_CONCURRENT_DOWNLOADS", os.getenv("MAX_CONCURRENT_DOWNLOADS", ""), 2
     )
+    max_folder_files = _parse_positive_int(
+        "MAX_FOLDER_FILES", os.getenv("MAX_FOLDER_FILES", ""), 500
+    )
     download_timeout_seconds = _parse_positive_int(
         "DOWNLOAD_TIMEOUT_SECONDS", os.getenv("DOWNLOAD_TIMEOUT_SECONDS", ""), 300
     )
@@ -146,6 +150,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         send_to_chat=send_to_chat,
         max_file_size_mb=max_file_size_mb,
         max_concurrent_downloads=max_concurrent_downloads,
+        max_folder_files=max_folder_files,
         download_dir=download_dir,
         telegram_api_base_url=telegram_api_base_url,
         download_timeout_seconds=download_timeout_seconds,

@@ -208,3 +208,37 @@ async def test_resolve_deduplicates_folder_weblinks() -> None:
     resolved = await client.resolve("https://cloud.mail.ru/public/FOLD/DUP")
     assert len(resolved.files) == 1
     assert resolved.files[0].name == "video1.mp4"
+
+
+async def test_resolve_paginates_large_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.services.mailru as mailru_mod
+
+    monkeypatch.setattr(mailru_mod, "FOLDER_PAGE_SIZE", 2)
+
+    page1_items = [
+        {"type": "file", "name": f"f{i}.mp4", "size": 100, "weblink": f"FOLD/BIG/f{i}.mp4"}
+        for i in range(2)
+    ]
+    page2_items = [
+        {"type": "file", "name": "f2.mp4", "size": 100, "weblink": "FOLD/BIG/f2.mp4"}
+    ]
+
+    client = _FakeMailRuClient(
+        {
+            "dispatcher": (
+                200,
+                {"body": {"weblink_get": [{"url": "https://cloclo66.cloud.mail.ru/public/tok/g/no"}]}},
+            ),
+            "offset=0&limit=2": (
+                200,
+                {"body": {"type": "folder", "name": "BigFolder", "list": page1_items}},
+            ),
+            "offset=2&limit=2": (
+                200,
+                {"body": {"type": "folder", "name": "BigFolder", "list": page2_items}},
+            ),
+        }
+    )
+
+    resolved = await client.resolve("https://cloud.mail.ru/public/FOLD/BIG")
+    assert [f.name for f in resolved.files] == ["f0.mp4", "f1.mp4", "f2.mp4"]

@@ -23,8 +23,9 @@ logger = logging.getLogger(__name__)
 
 DISPATCHER_URL = "https://cloud.mail.ru/api/v2/dispatcher?api=2"
 FOLDER_API_URL = "https://cloud.mail.ru/api/v2/folder"
+FOLDER_PAGE_SIZE = 500
 MAX_FOLDER_DEPTH = 3
-MAX_FOLDER_FILES = 50
+DEFAULT_MAX_FOLDER_FILES = 500
 
 
 class MailRuError(Exception):
@@ -77,11 +78,13 @@ class MailRuClient:
         session: aiohttp.ClientSession | None = None,
         timeout_seconds: int = 30,
         max_retries: int = 3,
+        max_folder_files: int = DEFAULT_MAX_FOLDER_FILES,
     ) -> None:
         self._external_session = session
         self._own_session: aiohttp.ClientSession | None = None
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_retries = max(1, max_retries)
+        self._max_folder_files = max(1, max_folder_files)
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._external_session is not None:
@@ -153,33 +156,54 @@ class MailRuClient:
         return validate_download_url(base_url)
 
     async def _fetch_folder_node(self, weblink: str) -> dict[str, Any]:
-        """Fetch metadata for a public file or folder weblink."""
+        """Fetch metadata for a public file or folder weblink, paginating large folders."""
         encoded = quote(unquote(weblink), safe="/")
-        url = f"{FOLDER_API_URL}?weblink={encoded}&offset=0&limit=500"
-        status, payload = await self._request_json(url)
+        offset = 0
+        first_body: dict[str, Any] | None = None
+        all_items: list[dict[str, Any]] = []
 
-        body = payload.get("body")
-        if status == 404:
-            raise LinkNotFoundError("Public link not found or has expired.")
-        if status == 403:
-            raise LinkAccessDeniedError(
-                "This link is private or password-protected and cannot be accessed."
-            )
-        if status != 200 or not isinstance(body, dict):
-            error_info = ""
-            if isinstance(body, dict) and "weblink" in body:
-                error_info = str(body["weblink"].get("error", ""))
-            if error_info in {"not_exists", "expired"}:
+        while True:
+            url = f"{FOLDER_API_URL}?weblink={encoded}&offset={offset}&limit={FOLDER_PAGE_SIZE}"
+            status, payload = await self._request_json(url)
+
+            body = payload.get("body")
+            if status == 404:
                 raise LinkNotFoundError("Public link not found or has expired.")
-            if error_info in {"password_required", "access_denied", "forbidden"}:
+            if status == 403:
                 raise LinkAccessDeniedError(
                     "This link is private or password-protected and cannot be accessed."
                 )
-            raise MailRuServiceError(
-                f"Cloud Mail.ru metadata API returned HTTP {status}."
-            )
+            if status != 200 or not isinstance(body, dict):
+                error_info = ""
+                if isinstance(body, dict) and "weblink" in body:
+                    error_info = str(body["weblink"].get("error", ""))
+                if error_info in {"not_exists", "expired"}:
+                    raise LinkNotFoundError("Public link not found or has expired.")
+                if error_info in {"password_required", "access_denied", "forbidden"}:
+                    raise LinkAccessDeniedError(
+                        "This link is private or password-protected and cannot be accessed."
+                    )
+                raise MailRuServiceError(
+                    f"Cloud Mail.ru metadata API returned HTTP {status}."
+                )
 
-        return body
+            if first_body is None:
+                first_body = body
+
+            page_items = body.get("list") or []
+            all_items.extend(page_items)
+
+            if (
+                body.get("type") != "folder"
+                or len(page_items) < FOLDER_PAGE_SIZE
+                or len(all_items) >= self._max_folder_files
+            ):
+                break
+            offset += FOLDER_PAGE_SIZE
+
+        if first_body is not None and first_body.get("type") == "folder":
+            first_body = {**first_body, "list": all_items}
+        return first_body or {}
 
     def _build_file_metadata(
         self,
@@ -237,7 +261,7 @@ class MailRuClient:
             return False, sanitize_filename(str(items[0].get("name") or root_name))
 
         for item in items:
-            if len(collected) >= MAX_FOLDER_FILES:
+            if len(collected) >= self._max_folder_files:
                 break
             item_type = item.get("type")
             item_weblink = str(item.get("weblink") or "").lstrip("/")

@@ -123,6 +123,7 @@ def create_dispatcher(
     dp["mailru_client"] = mailru_client or MailRuClient(
         timeout_seconds=min(settings.download_timeout_seconds, 60),
         max_retries=settings.max_retries,
+        max_folder_files=settings.max_folder_files,
     )
     dp["downloader"] = downloader or FileDownloader(
         download_dir=settings.download_dir,
