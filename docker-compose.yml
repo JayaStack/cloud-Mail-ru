@@ -1,0 +1,32 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cloud-mailru-telegram-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - bot-downloads:/app/downloads
+
+  # Optional: Self-hosted Telegram Bot API server for files > 50 MB (up to 2000 MB).
+  # Enable with: docker compose --profile local-api up -d
+  # Then set TELEGRAM_API_BASE_URL=http://telegram-bot-api:8081 and MAX_FILE_SIZE_MB=2000 in .env
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:latest
+    container_name: telegram-bot-api
+    profiles: ["local-api"]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: "${TELEGRAM_API_ID:-}"
+      TELEGRAM_API_HASH: "${TELEGRAM_API_HASH:-}"
+      TELEGRAM_LOCAL: "true"
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - telegram-bot-api-data:/var/lib/telegram-bot-api
+
+volumes:
+  bot-downloads:
+  telegram-bot-api-data:
