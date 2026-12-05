@@ -41,6 +41,7 @@ class ProgressReporter:
         self._min_interval = min_interval_seconds
         self._last_update = 0.0
         self._last_text = ""
+        self._last_stage = ""
 
     async def update(self, text: str, *, force: bool = False) -> None:
         """Update the status message if enough time has elapsed or force=True."""
@@ -72,7 +73,9 @@ class ProgressReporter:
         """Format and send a download/upload progress update."""
         safe_name = html.escape(filename)
         bar = render_progress_bar(done, total)
-        force = total is not None and done >= total
+        stage_changed = stage != self._last_stage
+        self._last_stage = stage
+        force = stage_changed or (total is not None and done >= total)
         await self.update(
             f"<b>{html.escape(stage)}</b>\n"
             f"<code>{safe_name}</code>\n"

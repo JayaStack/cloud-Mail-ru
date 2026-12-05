@@ -63,6 +63,7 @@ class ProgressFSInputFile(FSInputFile):
         self._uploaded = 0
 
     async def read(self, bot: Bot) -> AsyncIterator[bytes]:
+        self._uploaded = 0
         async for chunk in super().read(bot):
             self._uploaded += len(chunk)
             if self._on_progress is not None and self._total_size > 0:

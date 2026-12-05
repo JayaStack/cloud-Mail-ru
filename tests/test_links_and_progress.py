@@ -60,6 +60,20 @@ async def test_progress_reporter_throttles_updates() -> None:
     assert status_msg.edit_text.await_count == 2
 
 
+async def test_progress_reporter_forces_update_on_stage_change() -> None:
+    status_msg = AsyncMock(spec=Message)
+    status_msg.edit_text = AsyncMock()
+    reporter = ProgressReporter(status_msg, min_interval_seconds=60.0)
+
+    await reporter.report_stage("Downloading", "video.mp4", 100, 100)
+    await reporter.report_stage("Sending to chat", "video.mp4", 0, 100)
+    await reporter.report_stage("Sending to chat", "video.mp4", 50, 100)  # throttled
+    await reporter.report_stage("Sending to chat", "video.mp4", 100, 100)
+
+    assert status_msg.edit_text.await_count == 3
+    assert "Sending to chat" in status_msg.edit_text.call_args_list[1].args[0]
+
+
 async def test_handle_text_links_rejects_non_mailru_url(tmp_path: Path) -> None:
     msg = _make_message("https://drive.google.com/file/d/12345/view")
     await handle_text_links(
