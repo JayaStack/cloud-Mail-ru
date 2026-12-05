@@ -124,6 +124,8 @@ def create_dispatcher(
         timeout_seconds=min(settings.download_timeout_seconds, 60),
         max_retries=settings.max_retries,
         max_folder_files=settings.max_folder_files,
+        max_folder_depth=settings.max_folder_depth,
+        folder_page_size=settings.folder_page_size,
     )
     dp["downloader"] = downloader or FileDownloader(
         download_dir=settings.download_dir,

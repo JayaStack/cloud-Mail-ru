@@ -23,6 +23,8 @@ class Settings:
     max_file_size_mb: int = OFFICIAL_TELEGRAM_MAX_MB
     max_concurrent_downloads: int = 2
     max_folder_files: int = 500
+    max_folder_depth: int = 3
+    folder_page_size: int = 500
     download_dir: Path = Path("downloads")
     telegram_api_base_url: str | None = None
     download_timeout_seconds: int = 300
@@ -102,6 +104,19 @@ def _parse_positive_int(name: str, raw: str, default: int) -> int:
     return parsed
 
 
+def _parse_non_negative_int(name: str, raw: str, default: int) -> int:
+    value = raw.strip()
+    if not value:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+    if parsed < 0:
+        raise ValueError(f"{name} must be 0 or greater, got {parsed}")
+    return parsed
+
+
 def load_settings(env_file: str | Path | None = None) -> Settings:
     """Load and validate application settings from environment variables."""
     if env_file is not None:
@@ -129,6 +144,12 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     max_folder_files = _parse_positive_int(
         "MAX_FOLDER_FILES", os.getenv("MAX_FOLDER_FILES", ""), 500
     )
+    max_folder_depth = _parse_non_negative_int(
+        "MAX_FOLDER_DEPTH", os.getenv("MAX_FOLDER_DEPTH", ""), 3
+    )
+    folder_page_size = _parse_positive_int(
+        "FOLDER_PAGE_SIZE", os.getenv("FOLDER_PAGE_SIZE", ""), 500
+    )
     download_timeout_seconds = _parse_positive_int(
         "DOWNLOAD_TIMEOUT_SECONDS", os.getenv("DOWNLOAD_TIMEOUT_SECONDS", ""), 300
     )
@@ -151,6 +172,8 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         max_file_size_mb=max_file_size_mb,
         max_concurrent_downloads=max_concurrent_downloads,
         max_folder_files=max_folder_files,
+        max_folder_depth=max_folder_depth,
+        folder_page_size=folder_page_size,
         download_dir=download_dir,
         telegram_api_base_url=telegram_api_base_url,
         download_timeout_seconds=download_timeout_seconds,

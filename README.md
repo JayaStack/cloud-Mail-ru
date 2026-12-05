@@ -87,6 +87,8 @@ cp .env.example .env
 | `MAX_FILE_SIZE_MB` | No | `50` | Maximum file size in MB (capped at 50 MB for official Bot API, 2000 MB for self-hosted) |
 | `MAX_CONCURRENT_DOWNLOADS` | No | `2` | Maximum simultaneous file downloads |
 | `MAX_FOLDER_FILES` | No | `500` | Maximum number of files collected from a single shared folder |
+| `MAX_FOLDER_DEPTH` | No | `3` | Maximum nested subfolder depth to scan inside a shared folder |
+| `FOLDER_PAGE_SIZE` | No | `500` | Page size (`limit`) used when paginating Cloud Mail.ru folder listings |
 | `DOWNLOAD_DIR` | No | `downloads` | Directory for temporary downloaded files |
 | `TELEGRAM_API_BASE_URL` | No | *(empty)* | Optional self-hosted Bot API URL (e.g. `http://telegram-bot-api:8081`) |
 | `DOWNLOAD_TIMEOUT_SECONDS` | No | `300` | Total HTTP timeout per download |

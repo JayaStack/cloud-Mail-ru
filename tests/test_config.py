@@ -94,3 +94,15 @@ def test_load_settings_requires_channel_or_chat(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(ValueError, match="CHANNEL_ID or SEND_TO_CHAT"):
         load_settings()
+
+
+def test_load_settings_folder_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BOT_TOKEN", "123:XYZ")
+    monkeypatch.setenv("MAX_FOLDER_FILES", "1000")
+    monkeypatch.setenv("MAX_FOLDER_DEPTH", "5")
+    monkeypatch.setenv("FOLDER_PAGE_SIZE", "250")
+
+    settings = load_settings()
+    assert settings.max_folder_files == 1000
+    assert settings.max_folder_depth == 5
+    assert settings.folder_page_size == 250

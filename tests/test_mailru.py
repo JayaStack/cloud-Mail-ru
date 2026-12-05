@@ -17,8 +17,12 @@ from app.services.mailru import (
 class _FakeMailRuClient(MailRuClient):
     """Test double that stubs _request_json responses by URL substring."""
 
-    def __init__(self, responses: dict[str, tuple[int, dict[str, Any]]]) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        responses: dict[str, tuple[int, dict[str, Any]]],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
         self._responses = responses
 
     async def _request_json(self, url: str) -> tuple[int, dict[str, Any]]:
@@ -210,11 +214,7 @@ async def test_resolve_deduplicates_folder_weblinks() -> None:
     assert resolved.files[0].name == "video1.mp4"
 
 
-async def test_resolve_paginates_large_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    import app.services.mailru as mailru_mod
-
-    monkeypatch.setattr(mailru_mod, "FOLDER_PAGE_SIZE", 2)
-
+async def test_resolve_paginates_large_folder() -> None:
     page1_items = [
         {"type": "file", "name": f"f{i}.mp4", "size": 100, "weblink": f"FOLD/BIG/f{i}.mp4"}
         for i in range(2)
@@ -237,7 +237,8 @@ async def test_resolve_paginates_large_folder(monkeypatch: pytest.MonkeyPatch) -
                 200,
                 {"body": {"type": "folder", "name": "BigFolder", "list": page2_items}},
             ),
-        }
+        },
+        folder_page_size=2,
     )
 
     resolved = await client.resolve("https://cloud.mail.ru/public/FOLD/BIG")

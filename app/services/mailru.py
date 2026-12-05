@@ -79,12 +79,16 @@ class MailRuClient:
         timeout_seconds: int = 30,
         max_retries: int = 3,
         max_folder_files: int = DEFAULT_MAX_FOLDER_FILES,
+        max_folder_depth: int = MAX_FOLDER_DEPTH,
+        folder_page_size: int = FOLDER_PAGE_SIZE,
     ) -> None:
         self._external_session = session
         self._own_session: aiohttp.ClientSession | None = None
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_retries = max(1, max_retries)
         self._max_folder_files = max(1, max_folder_files)
+        self._max_folder_depth = max(0, max_folder_depth)
+        self._folder_page_size = max(1, folder_page_size)
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._external_session is not None:
@@ -163,7 +167,7 @@ class MailRuClient:
         all_items: list[dict[str, Any]] = []
 
         while True:
-            url = f"{FOLDER_API_URL}?weblink={encoded}&offset={offset}&limit={FOLDER_PAGE_SIZE}"
+            url = f"{FOLDER_API_URL}?weblink={encoded}&offset={offset}&limit={self._folder_page_size}"
             status, payload = await self._request_json(url)
 
             body = payload.get("body")
@@ -195,11 +199,11 @@ class MailRuClient:
 
             if (
                 body.get("type") != "folder"
-                or len(page_items) < FOLDER_PAGE_SIZE
+                or len(page_items) < self._folder_page_size
                 or len(all_items) >= self._max_folder_files
             ):
                 break
-            offset += FOLDER_PAGE_SIZE
+            offset += self._folder_page_size
 
         if first_body is not None and first_body.get("type") == "folder":
             first_body = {**first_body, "list": all_items}
@@ -270,7 +274,7 @@ class MailRuClient:
                 if meta.weblink not in seen_weblinks:
                     seen_weblinks.add(meta.weblink)
                     collected.append(meta)
-            elif item_type == "folder" and item_weblink and depth < MAX_FOLDER_DEPTH:
+            elif item_type == "folder" and item_weblink and depth < self._max_folder_depth:
                 await self._collect_folder_files(
                     item_weblink, weblink_get_base, depth + 1, collected, seen_weblinks
                 )
