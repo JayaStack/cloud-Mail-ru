@@ -186,3 +186,66 @@ async def test_process_share_url_handles_expired_and_private_links(tmp_path: Pat
         assert state.failed_transfers == 1
         final_text = msg.answer.return_value.edit_text.call_args_list[-1].args[0]
         assert expected_text in final_text
+
+
+async def test_process_share_url_multiple_files_sends_new_progress_message_per_file(
+    tmp_path: Path,
+) -> None:
+    url = "https://cloud.mail.ru/public/FOLD/MULTI"
+    files = [
+        MailRuFileMetadata(
+            name=f"vid{i}.mp4",
+            size=5,
+            mime_type="video/mp4",
+            weblink=f"FOLD/MULTI/vid{i}.mp4",
+            download_url=f"https://cloclo66.cloud.mail.ru/public/tok/g/no/FOLD/MULTI/vid{i}.mp4",
+            public_url=url,
+        )
+        for i in (1, 2)
+    ]
+
+    mailru_client = AsyncMock()
+    mailru_client.resolve.return_value = ResolvedShare(
+        is_folder=True, root_name="Videos", files=files
+    )
+
+    def _fake_download(meta: MailRuFileMetadata, on_progress: object = None) -> DownloadedFile:
+        p = tmp_path / meta.name
+        p.write_bytes(b"12345")
+        return DownloadedFile(
+            path=p, original_name=meta.name, size=5, mime_type="video/mp4", sha256="abc"
+        )
+
+    downloader = AsyncMock()
+    downloader.download.side_effect = _fake_download
+    downloader.cleanup_file = lambda p: p.unlink(missing_ok=True)
+
+    uploader = AsyncMock()
+    uploader.verify_channel_permissions.return_value = None
+    uploader.upload_file.return_value = SimpleNamespace(message_id=1)
+
+    status_msgs = [AsyncMock(spec=Message) for _ in range(3)]
+    for m in status_msgs:
+        m.edit_text = AsyncMock()
+
+    msg = AsyncMock(spec=Message)
+    msg.text = url
+    msg.chat = SimpleNamespace(id=5555)
+    msg.answer = AsyncMock(side_effect=status_msgs)
+
+    state = BotRuntimeState()
+    await process_share_url(
+        message=msg,
+        url=url,
+        settings=_make_settings(tmp_path),
+        runtime_state=state,
+        mailru_client=mailru_client,
+        downloader=downloader,
+        uploader=uploader,
+    )
+
+    assert state.completed_transfers == 2
+    # 1st answer: initial resolving msg, 2nd answer: file 2 progress msg, 3rd answer: final summary
+    assert msg.answer.await_count == 3
+    assert "Preparing file 2/2" in msg.answer.call_args_list[1].args[0]
+    assert "Sent 2 file(s)" in msg.answer.call_args_list[2].args[0]

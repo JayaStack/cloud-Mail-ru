@@ -159,8 +159,17 @@ async def process_share_url(
 
         succeeded: list[str] = []
         failed: list[str] = []
+        total_files = len(resolved.files)
 
         for idx, file_meta in enumerate(resolved.files, start=1):
+            if idx == 1:
+                file_reporter = reporter
+            else:
+                next_msg = await message.answer(
+                    f"Preparing file {idx}/{total_files}: <code>{html.escape(file_meta.name)}</code>"
+                )
+                file_reporter = ProgressReporter(next_msg)
+
             try:
                 await _process_single_file(
                     file_meta=file_meta,
@@ -169,10 +178,15 @@ async def process_share_url(
                     runtime_state=runtime_state,
                     downloader=downloader,
                     uploader=uploader,
-                    reporter=reporter,
+                    reporter=file_reporter,
                 )
                 runtime_state.completed_transfers += 1
                 succeeded.append(file_meta.name)
+                if total_files > 1:
+                    await file_reporter.update(
+                        f"✅ <b>Sent ({idx}/{total_files}):</b> <code>{html.escape(file_meta.name)}</code>",
+                        force=True,
+                    )
             except (
                 FileTooLargeError,
                 FileIntegrityError,
@@ -182,7 +196,12 @@ async def process_share_url(
             ) as exc:
                 runtime_state.failed_transfers += 1
                 failed.append(f"{file_meta.name}: {exc}")
-                logger.warning("Failed processing file %s (%d/%d): %s", file_meta.name, idx, len(resolved.files), exc)
+                logger.warning("Failed processing file %s (%d/%d): %s", file_meta.name, idx, total_files, exc)
+                if total_files > 1:
+                    await file_reporter.update(
+                        f"❌ <b>Failed ({idx}/{total_files}):</b> {html.escape(f'{file_meta.name}: {exc}')}",
+                        force=True,
+                    )
 
         targets: list[str] = []
         if settings.send_to_chat:
@@ -203,7 +222,11 @@ async def process_share_url(
                 + "\n".join(f"❌ {html.escape(err)}" for err in failed)
             )
 
-        await reporter.update("\n\n".join(summary_parts), force=True)
+        summary_text = "\n\n".join(summary_parts)
+        if total_files > 1:
+            await message.answer(summary_text)
+        else:
+            await reporter.update(summary_text, force=True)
 
     except LinkNotFoundError as exc:
         runtime_state.failed_transfers += 1
