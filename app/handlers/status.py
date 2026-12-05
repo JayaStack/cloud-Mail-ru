@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -23,6 +25,8 @@ class BotRuntimeState:
     completed_transfers: int = 0
     failed_transfers: int = 0
     in_flight_urls: set[str] = field(default_factory=set)
+    active_tasks: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
+    task_chats: dict[str, int] = field(default_factory=dict)
 
     @property
     def uptime_seconds(self) -> int:

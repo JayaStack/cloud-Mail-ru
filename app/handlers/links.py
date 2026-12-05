@@ -1,13 +1,21 @@
-"""Handlers for detecting and forwarding Cloud Mail.ru public links."""
+"""Handlers for detecting, cancelling, and forwarding Cloud Mail.ru public links."""
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
+import uuid
 
 from aiogram import F, Router
-from aiogram.types import Message
+from aiogram.filters import Command
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from app.config import Settings
 from app.handlers.status import BotRuntimeState
@@ -39,6 +47,15 @@ logger = logging.getLogger(__name__)
 router = Router(name="links")
 
 _GENERIC_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def build_cancel_keyboard(job_id: str) -> InlineKeyboardMarkup:
+    """Build an inline keyboard with a Cancel button for an active transfer."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Cancel", callback_data=f"cancel:{job_id}")]
+        ]
+    )
 
 
 def _format_metadata_preview(
@@ -135,6 +152,7 @@ async def process_share_url(
     mailru_client: MailRuClient,
     downloader: FileDownloader,
     uploader: TelegramChannelUploader,
+    job_id: str | None = None,
 ) -> None:
     """Resolve, download, and forward all files for a single Cloud Mail.ru public URL."""
     if url in runtime_state.in_flight_urls:
@@ -143,9 +161,16 @@ async def process_share_url(
         )
         return
 
+    active_job_id = job_id or uuid.uuid4().hex[:8]
+    cancel_markup = build_cancel_keyboard(active_job_id)
+
     runtime_state.in_flight_urls.add(url)
-    status_msg = await message.answer("Resolving Cloud Mail.ru link...")
-    reporter = ProgressReporter(status_msg)
+    status_msg = await message.answer(
+        "Resolving Cloud Mail.ru link...",
+        reply_markup=cancel_markup,
+    )
+    reporter = ProgressReporter(status_msg, reply_markup=cancel_markup)
+    active_reporter = reporter
 
     try:
         resolved = await mailru_client.resolve(url)
@@ -166,10 +191,12 @@ async def process_share_url(
                 file_reporter = reporter
             else:
                 next_msg = await message.answer(
-                    f"Preparing file {idx}/{total_files}: <code>{html.escape(file_meta.name)}</code>"
+                    f"Preparing file {idx}/{total_files}: <code>{html.escape(file_meta.name)}</code>",
+                    reply_markup=cancel_markup,
                 )
-                file_reporter = ProgressReporter(next_msg)
+                file_reporter = ProgressReporter(next_msg, reply_markup=cancel_markup)
 
+            active_reporter = file_reporter
             try:
                 await _process_single_file(
                     file_meta=file_meta,
@@ -186,6 +213,7 @@ async def process_share_url(
                     await file_reporter.update(
                         f"✅ <b>Sent ({idx}/{total_files}):</b> <code>{html.escape(file_meta.name)}</code>",
                         force=True,
+                        clear_markup=True,
                     )
             except (
                 FileTooLargeError,
@@ -201,6 +229,7 @@ async def process_share_url(
                     await file_reporter.update(
                         f"❌ <b>Failed ({idx}/{total_files}):</b> {html.escape(f'{file_meta.name}: {exc}')}",
                         force=True,
+                        clear_markup=True,
                     )
 
         targets: list[str] = []
@@ -226,29 +255,109 @@ async def process_share_url(
         if total_files > 1:
             await message.answer(summary_text)
         else:
-            await reporter.update(summary_text, force=True)
+            await reporter.update(summary_text, force=True, clear_markup=True)
 
+    except asyncio.CancelledError:
+        logger.info("Transfer cancelled by user (job_id=%s, url=%s)", active_job_id, url)
+        await active_reporter.update(
+            "🛑 <b>Download/upload cancelled by user.</b>",
+            force=True,
+            clear_markup=True,
+        )
     except LinkNotFoundError as exc:
         runtime_state.failed_transfers += 1
-        await reporter.update(f"❌ <b>Link unavailable:</b> {html.escape(str(exc))}", force=True)
+        await active_reporter.update(
+            f"❌ <b>Link unavailable:</b> {html.escape(str(exc))}",
+            force=True,
+            clear_markup=True,
+        )
     except LinkAccessDeniedError as exc:
         runtime_state.failed_transfers += 1
-        await reporter.update(f"🔒 <b>Access denied:</b> {html.escape(str(exc))}", force=True)
+        await active_reporter.update(
+            f"🔒 <b>Access denied:</b> {html.escape(str(exc))}",
+            force=True,
+            clear_markup=True,
+        )
     except ChannelPermissionError as exc:
         runtime_state.failed_transfers += 1
-        await reporter.update(f"⚠️ <b>Channel permission error:</b> {html.escape(str(exc))}", force=True)
+        await active_reporter.update(
+            f"⚠️ <b>Channel permission error:</b> {html.escape(str(exc))}",
+            force=True,
+            clear_markup=True,
+        )
     except MailRuError as exc:
         runtime_state.failed_transfers += 1
-        await reporter.update(f"❌ <b>Invalid or unsupported link:</b> {html.escape(str(exc))}", force=True)
+        await active_reporter.update(
+            f"❌ <b>Invalid or unsupported link:</b> {html.escape(str(exc))}",
+            force=True,
+            clear_markup=True,
+        )
     except Exception as exc:
         runtime_state.failed_transfers += 1
         logger.exception("Unexpected error processing %s", url)
-        await reporter.update(
+        await active_reporter.update(
             f"❌ <b>Unexpected error:</b> {html.escape(type(exc).__name__)}",
             force=True,
+            clear_markup=True,
         )
     finally:
         runtime_state.in_flight_urls.discard(url)
+
+
+async def _run_tracked_job(
+    job_id: str,
+    runtime_state: BotRuntimeState,
+    **kwargs: object,
+) -> None:
+    """Run process_share_url and remove task tracking on completion or cancellation."""
+    try:
+        await process_share_url(job_id=job_id, runtime_state=runtime_state, **kwargs)  # type: ignore[arg-type]
+    finally:
+        runtime_state.active_tasks.pop(job_id, None)
+        runtime_state.task_chats.pop(job_id, None)
+
+
+@router.callback_query(F.data.startswith("cancel:"))
+async def handle_cancel_callback(
+    callback: CallbackQuery,
+    runtime_state: BotRuntimeState,
+) -> None:
+    """Cancel a specific active transfer when the user clicks the Cancel button."""
+    data = callback.data or ""
+    job_id = data.split(":", 1)[1] if ":" in data else ""
+    task = runtime_state.active_tasks.get(job_id)
+
+    if task is None or task.done():
+        await callback.answer("This task is already finished or cancelled.")
+        return
+
+    task.cancel()
+    await callback.answer("Cancelling download/upload...")
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(
+    message: Message,
+    runtime_state: BotRuntimeState,
+) -> None:
+    """Cancel all active download/upload tasks in the current chat."""
+    chat_id = message.chat.id
+    matching_ids = [
+        job_id
+        for job_id, task_chat_id in runtime_state.task_chats.items()
+        if task_chat_id == chat_id
+    ]
+    cancelled_count = 0
+    for job_id in matching_ids:
+        task = runtime_state.active_tasks.get(job_id)
+        if task is not None and not task.done():
+            task.cancel()
+            cancelled_count += 1
+
+    if cancelled_count == 0:
+        await message.answer("No active downloads or uploads to cancel.")
+    else:
+        await message.answer(f"Cancelling {cancelled_count} active task(s)...")
 
 
 @router.message(F.text & ~F.text.startswith("/"))
@@ -260,7 +369,7 @@ async def handle_text_links(
     downloader: FileDownloader,
     uploader: TelegramChannelUploader,
 ) -> None:
-    """Detect Cloud Mail.ru links in user messages and process them."""
+    """Detect Cloud Mail.ru links in user messages and schedule background tasks."""
     text = message.text or ""
     urls = extract_cloud_mailru_urls(text)
 
@@ -278,12 +387,18 @@ async def handle_text_links(
         return
 
     for url in urls:
-        await process_share_url(
-            message=message,
-            url=url,
-            settings=settings,
-            runtime_state=runtime_state,
-            mailru_client=mailru_client,
-            downloader=downloader,
-            uploader=uploader,
+        job_id = uuid.uuid4().hex[:8]
+        task = asyncio.create_task(
+            _run_tracked_job(
+                job_id=job_id,
+                runtime_state=runtime_state,
+                message=message,
+                url=url,
+                settings=settings,
+                mailru_client=mailru_client,
+                downloader=downloader,
+                uploader=uploader,
+            )
         )
+        runtime_state.active_tasks[job_id] = task
+        runtime_state.task_chats[job_id] = message.chat.id

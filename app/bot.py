@@ -15,7 +15,7 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import SendDocument, SendVideo, TelegramMethod
-from aiogram.types import Message, TelegramObject
+from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from app.config import Settings, load_settings
 from app.handlers import links, start, status
@@ -39,14 +39,17 @@ class AuthorizationMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
-        if isinstance(event, Message):
+        if isinstance(event, (Message, CallbackQuery)):
             user = event.from_user
             user_id = user.id if user else None
             if user_id is None or user_id not in self._authorized_user_ids:
                 logger.warning("Unauthorized access attempt from user_id=%s", user_id)
-                await event.answer(
-                    "Access denied. You are not authorized to use this bot."
-                )
+                if isinstance(event, CallbackQuery):
+                    await event.answer("Access denied.", show_alert=True)
+                else:
+                    await event.answer(
+                        "Access denied. You are not authorized to use this bot."
+                    )
                 return None
         return await handler(event, data)
 
@@ -137,7 +140,9 @@ def create_dispatcher(
         upload_timeout_seconds=max(settings.download_timeout_seconds, 600),
     )
 
-    dp.message.middleware(AuthorizationMiddleware(settings.authorized_user_ids))
+    auth_middleware = AuthorizationMiddleware(settings.authorized_user_ids)
+    dp.message.middleware(auth_middleware)
+    dp.callback_query.middleware(auth_middleware)
 
     dp.include_router(start.router)
     dp.include_router(status.router)

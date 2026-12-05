@@ -6,7 +6,7 @@ import html
 import time
 
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
-from aiogram.types import Message
+from aiogram.types import InlineKeyboardMarkup, Message
 
 
 def format_bytes(size: int) -> str:
@@ -36,25 +36,38 @@ def render_progress_bar(done: int, total: int | None, width: int = 12) -> str:
 class ProgressReporter:
     """Edits a Telegram status message with rate-limited progress updates."""
 
-    def __init__(self, message: Message, min_interval_seconds: float = 1.5) -> None:
+    def __init__(
+        self,
+        message: Message,
+        min_interval_seconds: float = 1.5,
+        reply_markup: InlineKeyboardMarkup | None = None,
+    ) -> None:
         self._message = message
         self._min_interval = min_interval_seconds
+        self._reply_markup = reply_markup
         self._last_update = 0.0
         self._last_text = ""
         self._last_stage = ""
 
-    async def update(self, text: str, *, force: bool = False) -> None:
+    async def update(
+        self,
+        text: str,
+        *,
+        force: bool = False,
+        clear_markup: bool = False,
+    ) -> None:
         """Update the status message if enough time has elapsed or force=True."""
         now = time.monotonic()
         if not force and (now - self._last_update) < self._min_interval:
             return
-        if text == self._last_text:
+        if text == self._last_text and not clear_markup:
             return
 
         self._last_update = now
         self._last_text = text
+        markup = None if clear_markup else self._reply_markup
         try:
-            await self._message.edit_text(text)
+            await self._message.edit_text(text, reply_markup=markup)
         except TelegramBadRequest:
             # Ignore "message is not modified" or deleted message errors
             pass

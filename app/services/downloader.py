@@ -144,7 +144,7 @@ class FileDownloader:
             for attempt in range(self._max_retries):
                 try:
                     return await self._download_once(metadata, temp_path, on_progress)
-                except (FileTooLargeError, FileIntegrityError):
+                except (FileTooLargeError, FileIntegrityError, asyncio.CancelledError):
                     self.cleanup_file(temp_path)
                     raise
                 except (aiohttp.ClientError, asyncio.TimeoutError, DownloadError) as exc:

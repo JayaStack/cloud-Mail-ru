@@ -44,5 +44,6 @@ async def cmd_help(message: Message, settings: Settings) -> None:
         "<b>Commands</b>\n"
         "/start — Welcome message\n"
         "/help — Show this help message\n"
-        "/status — Show current bot status and active tasks"
+        "/status — Show current bot status and active tasks\n"
+        "/cancel — Cancel active download/upload tasks"
     )

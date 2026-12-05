@@ -249,3 +249,56 @@ async def test_process_share_url_multiple_files_sends_new_progress_message_per_f
     assert msg.answer.await_count == 3
     assert "Preparing file 2/2" in msg.answer.call_args_list[1].args[0]
     assert "Sent 2 file(s)" in msg.answer.call_args_list[2].args[0]
+
+
+async def test_cancel_callback_and_command_stop_active_task(tmp_path: Path) -> None:
+    import asyncio
+    from aiogram.types import CallbackQuery
+    from app.handlers.links import cmd_cancel, handle_cancel_callback
+
+    url = "https://cloud.mail.ru/public/ABCD/SLOW"
+    state = BotRuntimeState()
+    msg = _make_message(url)
+
+    started = asyncio.Event()
+
+    async def slow_resolve(_url: str) -> ResolvedShare:
+        started.set()
+        await asyncio.sleep(10)
+        raise AssertionError("Should have been cancelled")
+
+    mailru_client = AsyncMock()
+    mailru_client.resolve.side_effect = slow_resolve
+
+    task = asyncio.create_task(
+        process_share_url(
+            message=msg,
+            url=url,
+            settings=_make_settings(tmp_path),
+            runtime_state=state,
+            mailru_client=mailru_client,
+            downloader=AsyncMock(),
+            uploader=AsyncMock(),
+            job_id="job123",
+        )
+    )
+    state.active_tasks["job123"] = task
+    state.task_chats["job123"] = msg.chat.id
+
+    await started.wait()
+
+    cb = AsyncMock(spec=CallbackQuery)
+    cb.data = "cancel:job123"
+    cb.answer = AsyncMock()
+    await handle_cancel_callback(cb, state)
+    cb.answer.assert_awaited_with("Cancelling download/upload...")
+
+    await task
+    assert url not in state.in_flight_urls
+    final_text = msg.answer.return_value.edit_text.call_args_list[-1].args[0]
+    assert "cancelled by user" in final_text.lower()
+
+    # Also verify /cancel when no active tasks exist
+    cancel_msg = _make_message("/cancel")
+    await cmd_cancel(cancel_msg, state)
+    assert "No active downloads" in cancel_msg.answer.call_args.args[0]
